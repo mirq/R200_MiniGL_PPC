@@ -517,14 +517,15 @@ const GLubyte *Lib_glGetString(GLenum name)
      * (texture_format_probe multitexture section, hardware-verified). */
 #define R200_BASE_EXTENSIONS \
         "GL_ARB_multitexture GL_MGL_ARB_multitexture " \
-        "GL_MGL_performance_counters GL_MGL_flat_triangles"
+        "GL_MGL_performance_counters GL_MGL_flat_triangles GL_MGL_texture_static"
     static const GLubyte extensions[] = R200_BASE_EXTENSIONS;
     /* With the frontend's own command stream: glBlendEquation's subtract
      * modes and glTexEnv(GL_RGB_SCALE / GL_ALPHA_SCALE, 2) on a modulated
      * unit 0. */
     static const GLubyte extensionsEmitting[] = R200_BASE_EXTENSIONS
         " GL_EXT_blend_subtract GL_MGL_texture_env_rgb_scale"
-        " GL_MGL_texture_env_alpha_scale GL_MGL_unsync_subimage GL_MGL_palette_lookup";
+        " GL_MGL_texture_env_alpha_scale GL_MGL_unsync_subimage GL_MGL_palette_lookup"
+        " GL_MGL_texture_compression_s3tc";
 #undef R200_BASE_EXTENSIONS
     switch (name) {
     case GL_VENDOR: return vendor;

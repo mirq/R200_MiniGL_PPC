@@ -132,6 +132,47 @@ flip the default without fixing the deferred-service latency.
 - Channel order bugs are silent swaps on a big-endian machine. `tests/`
   contains enum parity and pixel verification tests; keep them passing.
 
+## 3.0 S3TC textures and static textures (2026-11-30)
+
+`GL_MGL_texture_compression_s3tc` (listed with CP emission only):
+`glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, GL_UNSIGNED_BYTE, blocks)`
+with `fmt` `GL_COMPRESSED_RGBA_S3TC_DXT1_EXT` (0x83F1) or
+`GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` (0x83F3) uploads level 0 of a power-of-two
+texture, 16 to 2048 texels wide and 4 to 2048 high, as its S3TC blocks.
+
+- No new command: the frontend asks the direct path for a BGRA32 *container*
+  of the same byte size (DXT5 `w/2 x h/2`, DXT1 `w/2 x h/4` texels), writes
+  the blocks into it in file order with 32-bit stores, and marks the texture
+  `sampleFormat` (`RADEON3D_TEX_SAMPLE_DXT1/DXT5`, bits 14-15 of the texture
+  state word). The emitter then writes `PP_TXFORMAT` DXT1 (12) or DXT45 (15)
+  with `ALPHA_IN_MAP` (Mesa 7.11.2 `r200_reg.h`) and sizes the texture from
+  the image, not the container. The host and the 68k library see an ordinary
+  BGRA32 direct texture.
+- The R200 decodes a DXT5 colour block by DXT1's rule (with `c0 <= c1`,
+  index 2 the average and index 3 black). The frontend stores such a block
+  as the same block with `c0 > c1` (endpoints swapped, indices 0-1 and 2-3
+  exchanged); equal endpoints get index 0 everywhere.
+- The container's rows must be unpadded: the direct path pads rows to 32
+  bytes, so the minimum width is 16 for both formats (DXT5 8 failed with
+  `GL_INVALID_OPERATION`, as designed).
+- Such a texture has no shadow and takes no `glTexSubImage2D`
+  (`GL_INVALID_OPERATION`), no further level and no readback. Direct textures
+  are never eviction candidates (`FindEvictionCandidate` skips `direct`), so
+  nothing needs the CPU copy to bring the image back.
+- Measured on the A4000's Radeon 9200 with `examples/r200_dxt_probe.c` and
+  `tools/dxt_probe_expect.py`: DXT1 16/64/512 and DXT5 16/64/256 match the
+  S3TC decode on every compared pixel within 12 per channel (16-bit screen;
+  worst 9-10). In OpenCMR2's Sweden stage 1 the GL holds 16.7 MiB of texture
+  data instead of 34.1 MiB, and no 4 MB RGBA conversion buffer is needed.
+
+`GL_MGL_texture_static`: `glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_STATIC,
+GL_TRUE)` (0x7021) before `glTexImage2D` lets a level-0 RGBA upload on the
+direct path keep no shadow: the client promises to replace the texture only
+whole. A later `glTexSubImage2D` still works through the shared path (slow);
+a later mip level fails with `GL_INVALID_OPERATION`, because the level-0
+rebuild needs the shadow. Without the parameter every direct upload keeps
+its shadow, as before.
+
 ## 3.1 Framebuffer copies and mipmap generation
 
 - `glCopyTexImage2D`/`glCopyTexSubImage2D` (R200) read the rectangle back

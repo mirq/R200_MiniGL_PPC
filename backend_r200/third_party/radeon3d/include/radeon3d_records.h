@@ -211,7 +211,25 @@ typedef char Radeon3DStateBatchV1SizeCheck[
 /* GL_CLAMP_TO_BORDER on s: a coordinate outside the texture samples the
  * border colour, white (PP_BORDER_COLOR). Frontend-emitted streams only. */
 #define RADEON3D_TEX_BORDER_S        (1UL << 13)
-#define RADEON3D_TEX_STATE_MASK      0x00003fffUL
+/* Bits 14-15: how the unit samples the surface. Zero samples the surface in
+ * its own format. A compressed value makes the surface a byte container: a
+ * B8G8R8A8 surface whose memory, from the texture offset, holds the S3TC
+ * blocks of a TextureWidth x TextureHeight image, block rows packed (the
+ * R200's power-of-two layout; Mesa 7.11.2 radeon_mipmap_tree.c gives
+ * compressed rows a 32-byte minimum). One level, power-of-two sizes, width
+ * at least 16 (DXT1 rows are then 32 bytes; the direct path pads a
+ * container's rows to 32 bytes, so a DXT5 container needs the same 16),
+ * height at least 4. Frontend-emitted streams only. Verified on the A4000's
+ * Radeon 9200 with examples/r200_dxt_probe.c: DXT1 16 to 512, DXT5 64 and
+ * 256 decode as tools/dxt_probe_expect.py does. */
+#define RADEON3D_TEX_SAMPLE_SHIFT    14UL
+#define RADEON3D_TEX_SAMPLE_MASK     (3UL << RADEON3D_TEX_SAMPLE_SHIFT)
+#define RADEON3D_TEX_SAMPLE_SURFACE  (0UL << RADEON3D_TEX_SAMPLE_SHIFT)
+#define RADEON3D_TEX_SAMPLE_DXT1     (1UL << RADEON3D_TEX_SAMPLE_SHIFT)
+#define RADEON3D_TEX_SAMPLE_DXT5     (2UL << RADEON3D_TEX_SAMPLE_SHIFT)
+#define RADEON3D_TEX_SAMPLE_DXT1_MIN_WIDTH 16UL
+#define RADEON3D_TEX_SAMPLE_DXT5_MIN_WIDTH 16UL
+#define RADEON3D_TEX_STATE_MASK      0x0000ffffUL
 /* Bits 16-31 carry the client's texture content serial. It changes whenever
  * an in-place texel update reaches the surface, forcing the service to
  * re-emit the texture unit state (including PP_TXOFFSET) so the GPU's

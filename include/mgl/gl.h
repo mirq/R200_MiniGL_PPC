@@ -445,6 +445,19 @@ typedef unsigned int    GLenum;
  * default) waits as before. */
 #define MGL_SYNC_POINT                       0x701F
 #define MGL_UNPACK_UNSYNC_AFTER              0x7020
+/* GL_MGL_texture_compression_s3tc: glTexImage2D takes S3TC blocks for
+ * level 0 of a power-of-two texture, with one of these as internalformat and
+ * format, type GL_UNSIGNED_BYTE and pixels the blocks in file order, at
+ * least 16 texels wide and 4 high. Needs the
+ * frontend's own command stream (listed only then). Such a texture takes no
+ * glTexSubImage2D and no further level. */
+#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT     0x83F1
+#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT     0x83F3
+/* GL_MGL_texture_static: glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_STATIC,
+ * GL_TRUE) before glTexImage2D promises that the texture is only ever
+ * replaced whole: no glTexSubImage2D and no level beyond 0. The stack then
+ * keeps no CPU copy of an image it uploads straight to video memory. */
+#define MGL_TEXTURE_STATIC                   0x7021
 /* Lighting queries/capabilities the R200 frontend implements (OpenGL values). */
 #define GL_MAX_LIGHTS                        0x0D31
 #define GL_RESCALE_NORMAL                    0x803A

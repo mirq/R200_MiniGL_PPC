@@ -6181,6 +6181,9 @@ static void FrontendMirrorTextureValues(struct MiniGLR200Context *context,
     texture->imageGeneration = generation;
     texture->residentGeneration = generation;
     texture->dirtyLevelMask = 0;
+    /* Every native reply describes BGRA32 texels; the S3TC upload sets its
+     * sampling format again after mirroring its own reply. */
+    texture->sampleFormat = 0;
     BumpSemanticStateSerial(context);
 }
 
@@ -6616,6 +6619,56 @@ static BOOL FrontendWaitRingConsumed(void)
     return TRUE;
 }
 
+/* S3TC blocks (GL_MGL_texture_compression_s3tc) into a container surface:
+ * the bytes in file order, as whole 32-bit stores (the aperture takes no
+ * byte stores; a big-endian load and store keeps the byte order). The R200
+ * decodes a DXT5 colour block by DXT1's rule: with c0 <= c1 index 2 is the
+ * average and index 3 black, where DXT5 has four colours whatever the order
+ * (measured with examples/r200_dxt_probe.c: every wrong texel had c0 <= c1
+ * and index 2 or 3). Such a block is stored as the same block with c0 > c1:
+ * endpoints swapped and the indices 0-1 and 2-3 exchanged (the low bit of
+ * every two-bit index flipped). Equal endpoints are one colour, which index
+ * 0 gives in both readings. */
+static ULONG FrontendLoadBE32(const UBYTE *p)
+{
+    return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) |
+           ((ULONG)p[2] << 8) | (ULONG)p[3];
+}
+
+static void FrontendDirectWriteBlocks(UBYTE *destination, const UBYTE *source,
+                                      ULONG bytes, BOOL dxt5)
+{
+    ULONG *out = (ULONG *)destination;
+    ULONG offset;
+
+    if (!dxt5) {
+        for (offset = 0; offset < bytes; offset += 4UL)
+            *out++ = FrontendLoadBE32(source + offset);
+        return;
+    }
+    for (offset = 0; offset < bytes; offset += 16UL) {
+        const UBYTE *block = source + offset;
+        ULONG c0 = (ULONG)block[8] | ((ULONG)block[9] << 8);
+        ULONG c1 = (ULONG)block[10] | ((ULONG)block[11] << 8);
+        ULONG endpoints = FrontendLoadBE32(block + 8);
+        ULONG indices = FrontendLoadBE32(block + 12);
+
+        if (c0 == c1) {
+            indices = 0;
+        } else if (c0 < c1) {
+            /* Bytes c1lo c1hi c0lo c0hi. */
+            endpoints = ((ULONG)block[10] << 24) | ((ULONG)block[11] << 16) |
+                        ((ULONG)block[8] << 8) | (ULONG)block[9];
+            indices ^= 0x55555555UL;
+        }
+        out[0] = FrontendLoadBE32(block);
+        out[1] = FrontendLoadBE32(block + 4);
+        out[2] = endpoints;
+        out[3] = indices;
+        out += 4;
+    }
+}
+
 static BOOL FrontendDirectTextureUploadNamed(struct MiniGLR200Context *context,
                                              ULONG textureName, ULONG width,
                                              ULONG height, GLenum format,
@@ -6675,9 +6728,18 @@ static BOOL FrontendDirectTextureUploadNamed(struct MiniGLR200Context *context,
     destination = (UBYTE *)FrontendPlatform.control.value[1];
     if (!destination || pitch * height > 0xffffffffUL - (ULONG)destination)
         return FALSE;
-    FrontendDirectWritePixels(destination, pitch, grantedFormat, source,
-                              sourceStride, width, height, format, type,
-                              shadowDestination);
+    if (format == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ||
+        format == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT) {
+        /* The blocks fill the container's bytes in order, rows unpadded. */
+        if (pitch != width * 4UL)
+            return FALSE;
+        FrontendDirectWriteBlocks(destination, source, pitch * height,
+                                  format == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT);
+    } else {
+        FrontendDirectWritePixels(destination, pitch, grantedFormat, source,
+                                  sourceStride, width, height, format, type,
+                                  shadowDestination);
+    }
 #if MGLPPC_PROFILE
     SingleDiagWriteTicks += PerfClock() - diagStart;
     diagStart = PerfClock();
@@ -7730,6 +7792,89 @@ static void FrontendTexStageDump(ULONG name, ULONG width, ULONG height,
     }
 }
 
+/* GL_MGL_texture_compression_s3tc: level 0 of a power-of-two texture as
+ * S3TC blocks. They go to video memory unconverted through the direct path,
+ * in a BGRA32 container surface of the same byte size (DXT5: width/2 x
+ * height/2 texels, DXT1: width/2 x height/4), and the unit samples them as
+ * S3TC (RADEON3D_TEX_SAMPLE_*). Only the frontend's own command stream can
+ * say that, so the extension needs CP emission. Direct textures are never
+ * evicted, and no shadow is kept: the texture takes no glTexSubImage2D and
+ * no further level. */
+static void FrontendCompressedTexImage2D(struct MiniGLR200Context *context,
+                                         GLenum target, GLint level,
+                                         GLint internalFormat, GLsizei width,
+                                         GLsizei height, GLint border,
+                                         GLenum format, GLenum type,
+                                         const GLvoid *pixels)
+{
+    BOOL dxt5 = format == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+    ULONG minWidth = dxt5 ? RADEON3D_TEX_SAMPLE_DXT5_MIN_WIDTH
+                          : RADEON3D_TEX_SAMPLE_DXT1_MIN_WIDTH;
+    ULONG name = context->boundTexture[context->activeTexture];
+    ULONG w = (ULONG)width, h = (ULONG)height;
+    struct TextureObject *texture;
+
+    if (target != GL_TEXTURE_2D || internalFormat != (GLint)format ||
+        type != GL_UNSIGNED_BYTE) {
+        SetError(context, GL_INVALID_ENUM);
+        return;
+    }
+    if (level != 0 || border != 0 || !pixels || width <= 0 || height <= 0 ||
+        w < minWidth || h < 4UL || w > 2048UL || h > 2048UL ||
+        (w & (w - 1UL)) || (h & (h - 1UL))) {
+        SetError(context, GL_INVALID_VALUE);
+        return;
+    }
+    if (!name || name >= MAX_TEXTURES || !R200ExtendedFragmentState() ||
+        !(FrontendPlatform.capabilities & MGLPPC_CAP_TEXTURE_DIRECT_V1)) {
+        SetError(context, GL_INVALID_OPERATION);
+        return;
+    }
+    texture = &context->textures[name];
+    /* A deferred direct tile may stage in this texture's shadow: complete it
+     * before the shadow goes, then publish older snapshots before BEGIN can
+     * replace the texture's handle (as the RGBA direct path does). */
+    if (!R200PPCPendingUploadFlush(context) || !PlatformMailboxReady() ||
+        FrontendPlatform.mailboxAbandoned || !FlushScreenVertices(context) ||
+        !Submit(context) ||
+        (FrontendPlatform.ring && !R200PPCPlatformBarrier(context, FALSE))) {
+        SetError(context, GL_INVALID_OPERATION);
+        return;
+    }
+    FrontendShadowFree(texture);
+    if (!FrontendDirectTextureUpload(context, w / 2UL, dxt5 ? h / 2UL : h / 4UL,
+                                     format, type, (const UBYTE *)pixels, 0,
+                                     NULL)) {
+        if (!FrontendPlatform.mailboxAbandoned) {
+            memset(&FrontendPlatform.control, 0,
+                   sizeof(FrontendPlatform.control));
+            FrontendPlatform.control.value[0] = name;
+            (void)PlatformCall(MGLPPC_CMD_TEXTURE_DIRECT_ABORT,
+                               FrontendPlatform.contextId);
+        }
+        /* BEGIN released the old image: nothing valid is left to draw. */
+        FrontendInvalidateTextureMirror(context, name);
+        SetError(context, GL_INVALID_OPERATION);
+        return;
+    }
+    if (!FrontendPlatform.control.value[1] ||
+        !FrontendPlatform.control.value[2] ||
+        !FrontendPlatform.control.value[3] ||
+        !FrontendPlatform.control.value[4] ||
+        !FrontendPlatform.control.value[5] ||
+        FrontendPlatform.control.value[7] != context->deviceEpoch) {
+        FrontendInvalidateTextureMirror(context, name);
+        SetError(context, GL_INVALID_OPERATION);
+        return;
+    }
+    FrontendMirrorTextureReply(context);
+    texture->width = w;
+    texture->height = h;
+    texture->sampleFormat = dxt5 ? RADEON3D_TEX_SAMPLE_DXT5
+                                 : RADEON3D_TEX_SAMPLE_DXT1;
+    texture->directSingleLevel = TRUE;
+}
+
 void R200PPCDispatchTexImage2D(GLenum target, GLint level,
                                GLint internalFormat, GLsizei width,
                                GLsizei height, GLint border, GLenum format,
@@ -7750,7 +7895,7 @@ void R200PPCDispatchTexImage2D(GLenum target, GLint level,
     BOOL chunkOk;
     BOOL sharedUpload = FALSE;
     BOOL canonicalStaged = FALSE;  /* textureUploadBuffer holds the BGRA image */
-    BOOL directAllowed, rgbaDirect;
+    BOOL directAllowed, rgbaDirect, keepShadow;
     /* Paletted sources: Quake's GL_Upload8_EXT path (gl_draw.c:30,
      * GL_COLOR_INDEX8_EXT internalformat with GL_COLOR_INDEX indices).
      * Indices always expand through the frontend palette mirror into
@@ -7770,6 +7915,13 @@ void R200PPCDispatchTexImage2D(GLenum target, GLint level,
     if (!StateChangeAllowed(context)) return;
     if (!(FrontendPlatform.capabilities & MGLPPC_CAP_SEMANTIC_TEXTURE_V1)) {
         SetError(context, GL_INVALID_OPERATION);
+        return;
+    }
+    if (format == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ||
+        format == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT) {
+        FrontendCompressedTexImage2D(context, target, level, internalFormat,
+                                     width, height, border, format, type,
+                                     pixels);
         return;
     }
     /* Internalformat accepts the same resolved list as the native
@@ -7924,8 +8076,13 @@ void R200PPCDispatchTexImage2D(GLenum target, GLint level,
                   format == MGL_UBYTE_BGRA || format == MGL_UBYTE_ARGB) &&
                  !(width & (width - 1UL)) && !(height & (height - 1UL)) &&
                  total <= R200_DIRECT_MAX_BYTES &&
-                 FrontendShadowEnsure(context, texture, (ULONG)width,
-                                      (ULONG)height);
+                 (texture->staticHint ||
+                  FrontendShadowEnsure(context, texture, (ULONG)width,
+                                       (ULONG)height));
+    /* MGL_TEXTURE_STATIC: no partial update and no further level will
+     * follow, so the direct upload keeps no shadow. Every other direct
+     * upload keeps one (lightmaps' updates, a surprise mip level). */
+    keepShadow = directAllowed || (rgbaDirect && !texture->staticHint);
     if ((FrontendPlatform.capabilities & MGLPPC_CAP_TEXTURE_DIRECT_V1) &&
         (directAllowed || rgbaDirect) &&
         !paletted &&
@@ -7984,10 +8141,19 @@ void R200PPCDispatchTexImage2D(GLenum target, GLint level,
          * the last-loaded lightmaps (n=261-266 of 267) ever got one, and
          * their subimages silently fell back to the shared path (2026-09-20
          * trace evidence: 267 dbeg, no subimage recommissions). */
-        if ((directAllowed || rgbaDirect) &&
+        if (keepShadow &&
             FrontendShadowEnsure(context, texture, (ULONG)width,
                                  (ULONG)height))
             fusedShadow = texture->shadow;
+        else if (!keepShadow && texture->shadow) {
+            /* A shadow left from an earlier upload would go stale: free it,
+             * after a deferred tile that may stage in it. */
+            if (!R200PPCPendingUploadFlush(context)) {
+                SetError(context, GL_INVALID_OPERATION);
+                return;
+            }
+            FrontendShadowFree(texture);
+        }
         if (FrontendDirectTextureUpload(context, (ULONG)width,
                                         (ULONG)height, format, type,
                                         source + sourceOffset,
@@ -8018,7 +8184,7 @@ void R200PPCDispatchTexImage2D(GLenum target, GLint level,
                 {
                     ULONG shadowSourceBytes =
                         MGLPPC_TEXTURE_SOURCE_BYTES(format, type);
-                    if ((directAllowed || rgbaDirect) &&
+                    if (keepShadow &&
                         FrontendShadowEnsure(context, texture,
                                              (ULONG)width, (ULONG)height))
                         FrontendStageTextureBGRA(
@@ -8347,7 +8513,9 @@ void R200PPCDispatchTexSubImage2D(GLenum target, GLint level, GLint xoffset,
         return;
     }
     texture = &context->textures[name];
-    if (!texture->generated || !texture->definedLevels) {
+    /* An S3TC texture (GL_MGL_texture_compression_s3tc) is only replaced
+     * whole: its surface holds blocks, not texels. */
+    if (!texture->generated || !texture->definedLevels || texture->sampleFormat) {
         SetError(context, GL_INVALID_OPERATION);
         return;
     }

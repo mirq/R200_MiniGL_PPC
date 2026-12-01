@@ -452,6 +452,13 @@ struct TextureObject {
      * first rebuild on the shared path. */
     BOOL minFilterSet;
     BOOL directSingleLevel;
+    /* RADEON3D_TEX_SAMPLE_*: zero, or the S3TC format the unit samples the
+     * surface's bytes as (GL_MGL_texture_compression_s3tc); width and height
+     * are then the image's, not the container surface's. */
+    ULONG sampleFormat;
+    /* MGL_TEXTURE_STATIC (GL_MGL_texture_static): a direct upload keeps no
+     * shadow. */
+    BOOL staticHint;
 #if R200_CPEMIT_68K
     /* 68k: the surface a level-0 TexSubImage swapped out, kept for the
      * next update. It is one update behind (spareBehind rows), so that

@@ -425,6 +425,9 @@ ULONG TextureState(const struct MiniGLR200Context *context,
     state |= (levels - 1UL) << RADEON3D_TEX_LEVELS_SHIFT;
     state |= (texture->contentSerial & 0xffffUL) <<
              RADEON3D_TEX_CONTENT_SHIFT;
+#if R200_PPC_FRONTEND
+    state |= texture->sampleFormat;
+#endif
     return state;
 }
 
@@ -772,6 +775,10 @@ void Lib_glDeleteTextures(GLsizei count, const GLuint *names)
         texture->minFilter=texture->magFilter=GL_NEAREST;
         texture->minFilterSet=FALSE;
         texture->directSingleLevel=FALSE;
+#if R200_PPC_FRONTEND
+        texture->sampleFormat=0;
+        texture->staticHint=FALSE;
+#endif
         texture->wrapS=texture->wrapT=GL_REPEAT;
         if (context->boundTexture[0]==name) {
             context->boundTexture[0]=0;
@@ -1074,6 +1081,15 @@ void Lib_glTexParameteri(GLenum target, GLenum pname, GLint value)
         }
         texture->minFilter=value;
         BumpSemanticStateSerial(context);
+#if R200_PPC_FRONTEND
+    } else if (pname==MGL_TEXTURE_STATIC) {
+        if (value!=GL_TRUE && value!=GL_FALSE) {
+            SetError(context,GL_INVALID_VALUE);
+            return;
+        }
+        /* Read by the next glTexImage2D only; no drawing state changes. */
+        texture->staticHint=value==GL_TRUE;
+#endif
     } else if (pname==GL_TEXTURE_WRAP_S || pname==GL_TEXTURE_WRAP_T) {
         if (value!=GL_REPEAT && value!=GL_CLAMP &&
             !(value==0x812D && pname==GL_TEXTURE_WRAP_S && R200ExtendedFragmentState())) {

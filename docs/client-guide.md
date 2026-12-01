@@ -107,6 +107,8 @@ Rules:
 | `glTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1\|2)` (R200) | when `GL_MGL_texture_env_alpha_scale` is listed: unit 0's modulated alpha × 2, clamped to 1 |
 | `glBegin`/`glDrawArrays(MGL_FLATTRIANGLES)` (R200) | when `GL_MGL_flat_triangles` is listed: screen-space triangles as `MGL_FLATFAN` draws them, as a list, so one call carries many separate primitives |
 | `glTexGenfv` (R200) | `GL_INVALID_OPERATION`: object/eye-linear planes are not carried yet |
+| `glTexImage2D` with `GL_COMPRESSED_RGBA_S3TC_DXT1_EXT`/`_DXT5_EXT` (R200) | when `GL_MGL_texture_compression_s3tc` is listed: level 0 of a power-of-two texture, at least 16x4, sampled as S3TC; no `glTexSubImage2D`, no further level ([textures.md](textures.md#30-s3tc-textures-and-static-textures-2026-11-30)) |
+| `glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_STATIC, GL_TRUE)` (R200) | when `GL_MGL_texture_static` is listed: the next direct upload keeps no shadow; the client replaces the texture only whole |
 | `mglCreateContextFromWindow`/`FromBitMap` (R200) | return `NULL`: needs protocol 17 (the mglQ3 DLL implements both) |
 | `glTexImage2D` inside a display list | executes immediately, also under `GL_COMPILE` |
 | `glIndex*` | no-op (no colour-index rendering) |
@@ -197,6 +199,7 @@ collide through shared temp files.
 | `examples/milestone_gears_stats_library.c` | gears with `-frames N` auto-exit and `GEARS_RUN` summary |
 | `examples/milestone_gears_stats_library.c` + `-DMGL_GEARS_PRECALC=1` | precalculated gears (benchmark reference workload) |
 | `examples/r200_texture_update_test.c` | pixel-verified texture update acceptance |
+| `examples/r200_dxt_probe.c` | S3TC upload on the card; the screenshot is checked with `tools/dxt_probe_expect.py` |
 | `examples/r200_bind_bench.c`, `r200_mapping_bench.c` | bind/aperture micro-benchmarks |
 | `examples/minigl_testsuite.c` | the full hardware test suite (see [testing.md](testing.md)) |
 | `examples/quake_*.h` | Quake-derived test payloads used by the testsuite |

@@ -524,13 +524,37 @@ static BOOL IsPowerOfTwo(ULONG value)
     return value && !(value & (value - 1UL));
 }
 
+/* The S3TC bytes of a width x height image for a compressed sampling
+ * state (RADEON3D_TEX_SAMPLE_*), or 0 when the state or the size is not one
+ * the unit can sample: see the layout rule at RADEON3D_TEX_SAMPLE_SHIFT. */
+static ULONG CompressedTextureBytes(ULONG state, ULONG width, ULONG height,
+                                    ULONG levels)
+{
+    ULONG sample = state & RADEON3D_TEX_SAMPLE_MASK;
+    ULONG blockBytes, minWidth;
+
+    if (sample == RADEON3D_TEX_SAMPLE_DXT1) {
+        blockBytes = 8UL;
+        minWidth = RADEON3D_TEX_SAMPLE_DXT1_MIN_WIDTH;
+    } else if (sample == RADEON3D_TEX_SAMPLE_DXT5) {
+        blockBytes = 16UL;
+        minWidth = RADEON3D_TEX_SAMPLE_DXT5_MIN_WIDTH;
+    } else {
+        return 0;
+    }
+    if (levels != 1UL || !IsPowerOfTwo(width) || !IsPowerOfTwo(height) ||
+        width < minWidth || width > 2048UL || height < 4UL || height > 2048UL)
+        return 0;
+    return (width / 4UL) * (height / 4UL) * blockBytes;
+}
+
 /* Diagnostic companion to ValidTextureTargetWithState(): reports which of
  * its checks rejects a texture, for the commit-failure stage report. */
 static ULONG TextureRejectReason(struct Radeon3DEmitSurface *surface,
                                  struct Radeon3DEmitSurface *color,
                                  struct Radeon3DEmitSurface *depth,
                                  ULONG offset, ULONG width, ULONG height,
-                                 ULONG levels)
+                                 ULONG levels, ULONG state)
 {
     if (!surface || !color)
         return 80UL;
@@ -550,6 +574,10 @@ static ULONG TextureRejectReason(struct Radeon3DEmitSurface *surface,
         return 86UL;
     if (levels > 1UL && (!IsPowerOfTwo(width) || !IsPowerOfTwo(height)))
         return 87UL;
+    if ((state & RADEON3D_TEX_SAMPLE_MASK) &&
+        (surface->Format != RADEON3D_FORMAT_B8G8R8A8 ||
+         !CompressedTextureBytes(state, width, height, levels)))
+        return 89UL;   /* compressed sampling: container, size or levels */
     return 88UL;   /* allocation/mip-layout bounds */
 }
 
@@ -557,7 +585,7 @@ static BOOL ValidTextureTargetWithState(struct Radeon3DEmitSurface *surface,
                                  struct Radeon3DEmitSurface *color,
                                  struct Radeon3DEmitSurface *depth,
                                  ULONG offset, ULONG width, ULONG height,
-                                 ULONG levels, ULONG *usedBytes)
+                                 ULONG levels, ULONG state, ULONG *usedBytes)
 {
     ULONG bytesPerPixel, allocationBytes, needed = 0;
     ULONG levelWidth = width, levelHeight = height, level;
@@ -577,7 +605,12 @@ static BOOL ValidTextureTargetWithState(struct Radeon3DEmitSurface *surface,
                       surface->Width * bytesPerPixel;
     if (offset >= allocationBytes)
         return FALSE;
-    if (levels == 1UL) {
+    if (state & RADEON3D_TEX_SAMPLE_MASK) {
+        /* The container's rows are contiguous in VRAM; only its size counts. */
+        if (surface->Format != RADEON3D_FORMAT_B8G8R8A8)
+            return FALSE;
+        needed = CompressedTextureBytes(state, width, height, levels);
+    } else if (levels == 1UL) {
         if (width > surface->Pitch / bytesPerPixel ||
             width * bytesPerPixel > allocationBytes - offset ||
             height - 1UL > (allocationBytes - offset - width * bytesPerPixel) /
@@ -691,7 +724,14 @@ static BOOL EmitExecuteTexture(struct Radeon3DEmitter *emitter,
         else
             emitter->MemoRecBad = TRUE;
     }
-    if (texture->Format == RADEON3D_FORMAT_R5G6B5PC)
+    /* Compressed sampling is validated as power-of-two with one level, so
+     * the size fields above describe the image, not the container. Alpha
+     * comes from the map for both: DXT1's is its one-bit punch-through. */
+    if ((textureState & RADEON3D_TEX_SAMPLE_MASK) == RADEON3D_TEX_SAMPLE_DXT1)
+        textureFormat |= R200_TXFORMAT_DXT1 | R200_TXFORMAT_ALPHA_IN_MAP;
+    else if ((textureState & RADEON3D_TEX_SAMPLE_MASK) == RADEON3D_TEX_SAMPLE_DXT5)
+        textureFormat |= R200_TXFORMAT_DXT45 | R200_TXFORMAT_ALPHA_IN_MAP;
+    else if (texture->Format == RADEON3D_FORMAT_R5G6B5PC)
         textureFormat |= R200_TXFORMAT_RGB565;
     else
         textureFormat |= R200_TXFORMAT_ARGB8888 | R200_TXFORMAT_ALPHA_IN_MAP;
@@ -2282,7 +2322,8 @@ static BOOL Radeon3DEmitDrawBody(struct Radeon3DEmitter *emitter,
                                 RADEON3D_TEX_CONTENT_MASK)) ||
                     tMin > RADEON3D_TEX_MIN_LINEAR_MIPMAP_LINEAR ||
                     !ValidTextureTargetWithState(tex, col, dep, record[11],
-                                                 tW, tH, tLevels, &tBytes) ||
+                                                 tW, tH, tLevels, tState,
+                                                 &tBytes) ||
                     (tMin >= RADEON3D_TEX_MIN_NEAREST_MIPMAP_NEAREST &&
                      tLevels == 1UL))
                     ok = FALSE;
@@ -2615,6 +2656,7 @@ static BOOL Radeon3DEmitDrawBody(struct Radeon3DEmitter *emitter,
                           ? !ValidTextureTargetWithState(texture, color, depth,
                                                  textureOffset, textureWidth,
                                                  textureHeight, levels,
+                                                 textureState,
                                                  &textureBytes) ||
                                (minFilter >=
                                     RADEON3D_TEX_MIN_NEAREST_MIPMAP_NEAREST &&
@@ -2626,7 +2668,7 @@ static BOOL Radeon3DEmitDrawBody(struct Radeon3DEmitter *emitter,
              ? !ValidTextureTargetWithState(texture1, color, depth,
                                      texture1Offset, texture1Width,
                                      texture1Height, levels1,
-                                     &texture1Bytes) ||
+                                     texture1State, &texture1Bytes) ||
                     (texture1 != texture &&
                      ExecuteSurfacesOverlap(texture1, texture)) ||
                    (minFilter1 >=
@@ -2653,12 +2695,14 @@ static BOOL Radeon3DEmitDrawBody(struct Radeon3DEmitter *emitter,
                      !ValidTextureTargetWithState(texture, color, depth,
                                                   textureOffset, textureWidth,
                                                   textureHeight, levels,
+                                                  textureState,
                                                   &textureBytes))
             {
                 detail = TextureRejectReason(texture, color,
                                              useDepth ? depth : NULL,
                                              textureOffset, textureWidth,
-                                             textureHeight, levels);
+                                             textureHeight, levels,
+                                             textureState);
                 R200EmitDbgTexReject[0] = 0;
                 R200EmitDbgTexReject[1] = texture ? texture->Width : 0;
                 R200EmitDbgTexReject[2] = texture ? texture->Height : 0;
@@ -2676,12 +2720,14 @@ static BOOL Radeon3DEmitDrawBody(struct Radeon3DEmitter *emitter,
                      !ValidTextureTargetWithState(texture1, color, depth,
                                                   texture1Offset, texture1Width,
                                                   texture1Height, levels1,
+                                                  texture1State,
                                                   &texture1Bytes))
                 detail = 20UL + TextureRejectReason(texture1, color,
                                                     useDepth ? depth : NULL,
                                                     texture1Offset,
                                                     texture1Width,
-                                                    texture1Height, levels1);
+                                                    texture1Height, levels1,
+                                                    texture1State);
             else if (!ValidExecuteScissor(color, scissorLeft, scissorTop,
                                           scissorRight, scissorBottom))
                 detail = 66UL;

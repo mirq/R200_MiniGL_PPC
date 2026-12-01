@@ -418,6 +418,9 @@
 #define R200_PP_TXFORMAT_1                  0x2c24UL
 #define R200_TXFORMAT_RGB565                4UL
 #define R200_TXFORMAT_ARGB8888              6UL
+/* Mesa 7.11.2 r200_reg.h: R200_TXFORMAT_DXT1, R200_TXFORMAT_DXT45. */
+#define R200_TXFORMAT_DXT1                  12UL
+#define R200_TXFORMAT_DXT45                 15UL
 #define R200_TXFORMAT_ALPHA_IN_MAP          (1UL << 6)
 #define R200_TXFORMAT_NON_POWER2            (1UL << 7)
 #define R200_TXFORMAT_WIDTH_SHIFT           8

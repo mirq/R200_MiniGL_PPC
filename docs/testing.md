@@ -167,6 +167,15 @@ ABI-5 hardware smoke tests (not yet run on hardware):
   shapes partly from a display list; prints `GLUT_RUN frames=N ms=M
   error=0x0000`. Rendering is judged by screenshot.
 
+- `bin/examples/r200_dxt_probe_ppc.warpelf <1|5> [size] [seconds]`
+  (fullscreen 640x480x16): uploads generated DXT1 or DXT5 blocks with
+  `glTexImage2D`, checks that `glTexSubImage2D` is refused, and holds the
+  image magnified in a 384x384 square at 64,64 over magenta. Take a
+  screenshot while it holds and run
+  `python3 tools/dxt_probe_expect.py <1|5> <size> --compare shot.png`; at
+  least 99% of the compared pixels within 12 per channel is a pass. Passed
+  2026-11-30 for DXT1 16/64/512 and DXT5 16/64/256 (every pixel, worst 9-10).
+
 Runtime acceptance notes:
 
 - `examples/r200_texture_update_test.c` verifies first and repeated RGBA
