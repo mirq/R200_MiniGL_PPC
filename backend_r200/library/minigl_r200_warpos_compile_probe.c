@@ -1506,8 +1506,10 @@ static struct PpcLmRecord {
     GLint level, x, y, w, h;
     GLenum format, type, errorBefore, errorAfter;
     ULONG sourceBytes, wireBytes, mailbox;
+    ULONG poolFlush, poolWait, poolCopy, poolDrain, poolDrains; /* ticks inside the pool update */
 } PpcLmRecords[MGL_LM_CAPACITY];
 static ULONG PpcLmCount, PpcLmDropped, PpcLmSerial, PpcLmSharedOrder;
+static ULONG PpcLmSlowTicks = 37000UL;
 static BOOL PpcLmDumped;
 
 static struct PpcLmRecord *PpcLmBegin(struct MiniGLR200Context *context,
@@ -1597,7 +1599,7 @@ static void PpcLmDump(void)
     ULONG i, phase;
     if (PpcLmDumped) return;
     PpcLmDumped = TRUE; /* An I/O failure must not cause repeated teardown I/O. */
-    file = fopen("DH2:wosbuild/q260deep/ppc_lm.txt", "w");
+    file = fopen("T:ppc_lm.txt", "w");
     if (!file) return;
     fprintf(file, "PPC_LM capacity=%lu records=%lu dropped=%lu calls=%lu\n",
         (unsigned long)MGL_LM_CAPACITY, (unsigned long)PpcLmCount,
@@ -1630,6 +1632,9 @@ static void PpcLmDump(void)
         fprintf(file, "PPC_LM_TOTAL seq=%lu start=%lu end=%lu ticks=%lu\n",
             PPC_LM_UL(r->serial), PPC_LM_UL(r->time.start), PPC_LM_UL(r->time.end),
             PPC_LM_UL((ULONG)(r->time.end - r->time.start)));
+        fprintf(file, "PPC_LM_POOL seq=%lu flush=%lu wait=%lu copy=%lu drain=%lu\n",
+            PPC_LM_UL(r->serial), PPC_LM_UL(r->poolFlush), PPC_LM_UL(r->poolWait),
+            PPC_LM_UL(r->poolCopy), PPC_LM_UL(r->poolDrain));
         for (phase = 0; phase < sizeof(PpcLmPhases)/sizeof(PpcLmPhases[0]); ++phase)
             if (r->time.seen & (1UL << phase))
                 fprintf(file, "PPC_LM_PHASE seq=%lu stage=%s start=%lu end=%lu\n",
@@ -5450,7 +5455,7 @@ static ULONG PoolProfUpdates, PoolProfWaitTicks, PoolProfSubmits, PoolProfCopyTi
  * client point, summed head-retired and point-retired distances. */
 static ULONG PoolProfUnsyncPicks, PoolProfHinted, PoolProfLagSum, PoolProfPointLagSum;
 static ULONG PoolProfInPlace, PoolProfBytes, PoolProfRows, PoolProfFull, PoolProfDrains;
-static ULONG PoolProfFlushTicks;
+static ULONG PoolProfFlushTicks, PoolProfDrainTicks;
 #endif
 
 void R200PPCDispatchSwitchDisplay(void)
@@ -7087,6 +7092,7 @@ static int FrontendLmPoolUpdate(struct MiniGLR200Context *context,
             ULONG need = pool->slot[pool->current].lastUse, spins = 0;
 
 #if MGLPPC_PROFILE
+            ULONG drainStart = PerfClock();
             ++PoolProfDrains;
 #endif
             for (;;) {
@@ -7107,6 +7113,9 @@ static int FrontendLmPoolUpdate(struct MiniGLR200Context *context,
                 if (control->error || ++spins > 5000000UL)
                     return -1;
             }
+#if MGLPPC_PROFILE
+            PoolProfDrainTicks += PerfClock() - drainStart;
+#endif
             ok = TRUE;
         }
         if (ok) {
@@ -8808,11 +8817,22 @@ void R200PPCDispatchTexSubImage2D(GLenum target, GLint level, GLint xoffset,
     struct MiniGLR200Context *context = CurrentContext();
     struct PpcLmRecord *lm = PpcLmBegin(context, level, xoffset, yoffset,
                                        width, height, format, type);
+    ULONG pf = PoolProfFlushTicks, pw = PoolProfWaitTicks, pc = PoolProfCopyTicks,
+          pd = PoolProfDrainTicks, pn = PoolProfDrains;
     FrontendProfiledTexSubImage2D(target, level, xoffset, yoffset, width, height,
                                  format, type, pixels, lm);
     if (lm) {
         lm->errorAfter = context ? context->error : GL_NO_ERROR;
         MGLLmNext(&lm->time, MGL_LM_PHASES, PerfClock());
+        lm->poolFlush = PoolProfFlushTicks - pf;
+        lm->poolWait = PoolProfWaitTicks - pw;
+        lm->poolCopy = PoolProfCopyTicks - pc;
+        lm->poolDrain = PoolProfDrainTicks - pd;
+        lm->poolDrains = PoolProfDrains - pn;
+        /* Keep only the slow calls (1.5 ms at a ~25 MHz time base): the
+         * record holds 128, and WiiStation's stalls are a few a second. */
+        if ((ULONG)(lm->time.end - lm->time.start) < PpcLmSlowTicks)
+            --PpcLmCount;
     }
 }
 #endif
