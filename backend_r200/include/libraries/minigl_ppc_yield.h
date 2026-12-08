@@ -4,6 +4,10 @@
 #include <exec/types.h>
 
 #define MGLPPC_RING_YIELD_US 100UL
+/* The pause MGLPPCYield makes once a wait has lasted SPIN_TICKS: time-base
+ * ticks of at least MGLPPC_RING_YIELD_US at the fastest time base seen
+ * (bus/4, 25-35 MHz). */
+#define MGLPPC_RING_YIELD_TICKS 3500UL
 /* A short requested timeout still deschedules for a full scheduler interval on
  * some WarpOS kernels. Allow the consumer a bounded polling budget first. */
 #define MGLPPC_RING_YIELD_SPINS 131072UL

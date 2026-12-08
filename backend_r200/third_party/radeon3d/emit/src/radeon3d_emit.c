@@ -2028,6 +2028,16 @@ static BOOL EmitExecuteVertices(struct Radeon3DEmitter *emitter,
                  !ExecuteEmitWord(emitter,input[5]) ||
                  !ExecuteEmitWord(emitter,input[6])))
                 return FALSE;
+            /* An immediate vertex follows SE_VTX_FMT_0's bit order: the
+             * discrete fog (bit 8) comes after the normal (bit 6) and before
+             * the colours (bit 11 up), as in the VBPNTR array list above --
+             * not in the record's order, where fog is the last dword. Sent
+             * last, the card read the colour as the fog factor and every
+             * later dword one slot early: inline fogged draws came out in
+             * wrong, often inverted-looking colours. */
+            if ((vertexState & RADEON3D_VERTEX_FOG) &&
+                !ExecuteEmitWord(emitter,input[fogIndex]))
+                return FALSE;
             if (!ExecuteEmitWord(emitter,input[colorIndex]))
                 return FALSE;
             if (textured &&
@@ -2037,9 +2047,6 @@ static BOOL EmitExecuteVertices(struct Radeon3DEmitter *emitter,
             if ((vertexState & RADEON3D_VERTEX_TEXTURE1) &&
                 (!ExecuteEmitWord(emitter,input[st1Index]) ||
                  !ExecuteEmitWord(emitter,input[st1Index + 1UL])))
-                return FALSE;
-            if ((vertexState & RADEON3D_VERTEX_FOG) &&
-                !ExecuteEmitWord(emitter,input[fogIndex]))
                 return FALSE;
             continue;
         }

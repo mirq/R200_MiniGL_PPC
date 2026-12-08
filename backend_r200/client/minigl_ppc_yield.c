@@ -61,8 +61,14 @@ void MGLPPCYield(void)
     YieldLast = now;
     if (now - YieldBurstStart < MGLPPC_RING_YIELD_SPIN_TICKS)
         return;
+    /* Wait on the time base, not in the kernel: WaitTime(0, 100) sometimes
+     * never returned on WarpOS (OpenCMR2, A4000/7410: the caller slept
+     * forever at site 1 below while the PPC idled), freezing the client at
+     * random. Nothing else on the PPC needs this turn, and the 68k host runs
+     * on its own CPU, so a bounded spin costs nothing a park did not. */
     MGLPPCWatchSet(1UL, 0);
-    (void)WaitTime(0UL, MGLPPC_RING_YIELD_US);
+    while (YieldClock() - now < MGLPPC_RING_YIELD_TICKS)
+        ;
     MGLPPCWatchSet(2UL, 0);
     YieldLast = YieldClock();
 #if MGLPPC_PROFILE

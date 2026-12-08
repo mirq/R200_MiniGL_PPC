@@ -192,6 +192,19 @@ place. The emitter derives that stride from the record's vertex state once it
 is read (`Radeon3DEmitDraw`) and its inline vertex walk skips the fog-slot
 zero check for compact strides.
 
+The record keeps fog as the last dword, but the card does not read it from
+there. A streamed draw names each attribute's offset in its `LOAD_VBPNTR`
+array list, so the record order does not matter. An inline draw
+(`3D_DRAW_IMMD_2`) sends the dwords in the card's own order, which follows the
+bits of `SE_VTX_FMT_0`: position, normal (bit 6), discrete fog (bit 8), then
+colour (bit 11 and up) and texture coordinates. The emitter's inline TCL walk
+therefore reorders fog ahead of the colour. When it sent fog last, the card
+took the colour as the fog factor and read every later dword one slot early.
+Fogged inline draws came out in wrong, often inverted-looking colours. That
+showed as one-frame flashes whenever a fogged draw fell back to the inline
+path: near a segment rotation, or for triangles the card clips at the near
+plane. `examples/r200_fogcheck.c` checks this.
+
 They use `stwbrx` with source stride == record dwords and masks for disabled
 attributes. A scalar head/tail plus an AltiVec middle path
 (`minigl_ppc_serial_altivec.s`, `minigl_ppc_serial_vector.c`) stages 16-byte

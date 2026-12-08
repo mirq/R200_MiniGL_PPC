@@ -176,6 +176,21 @@ ABI-5 hardware smoke tests (not yet run on hardware):
   least 99% of the compared pixels within 12 per channel is a pass. Passed
   2026-11-30 for DXT1 16/64/512 and DXT5 16/64/256 (every pixel, worst 9-10).
 
+- `bin/examples/r200_fogcheck_ppc.warpelf [draws=N] [frames=F] [reflast]`
+  (fullscreen 640x480x16): draws a red triangle in blue linear fog with a
+  fog factor of 0.25, using a short fog range and a 1e6-wide one, N times a
+  frame for F frames (defaults 50 and 60) so the streaming segments rotate.
+  It reads the pixels back and expects (50,12,191), within 12 per channel.
+  A fog-off reference cell must read (200,50,50); `reflast` draws it after
+  the fogged cells instead of before. The last frame is saved to
+  `RAM:fogcheck.raw`, and the exit code is 5 when any pixel is wrong.
+  Passed 2026-12-06 with the inline fog-order fix (0 wrong in 59 frames).
+  Before the fix, an all-inline build (`-DMGLPPC_DISABLE_STREAM`) read
+  (120,252,248) and (128,0,0).
+  Known issue: an all-inline build still applies a fog on/off change one
+  draw late: the first fogged cell reads unfogged, and with `reflast` the
+  reference reads fogged. The normal streaming build passes both orders.
+
 Runtime acceptance notes:
 
 - `examples/r200_texture_update_test.c` verifies first and repeated RGBA
