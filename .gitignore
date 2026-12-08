@@ -3,3 +3,8 @@
 *.log
 *.log.*
 logs/
+
+# Scratch builds kept next to the tracked ones (*_fresh, obj/*-fresh)
+bin/*_fresh
+bin/*_fresh.warpelf
+obj/*-fresh/
