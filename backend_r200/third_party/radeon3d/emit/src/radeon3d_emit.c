@@ -539,6 +539,12 @@ static ULONG CompressedTextureBytes(ULONG state, ULONG width, ULONG height,
     } else if (sample == RADEON3D_TEX_SAMPLE_DXT5) {
         blockBytes = 16UL;
         minWidth = RADEON3D_TEX_SAMPLE_DXT5_MIN_WIDTH;
+    } else if (sample == RADEON3D_TEX_SAMPLE_ARGB1555) {
+        /* two bytes a texel: a container of half the width */
+        if (levels != 1UL || !IsPowerOfTwo(width) || !IsPowerOfTwo(height) ||
+            width < 2UL || width > 2048UL || height > 2048UL)
+            return 0;
+        return width * height * 2UL;
     } else {
         return 0;
     }
@@ -731,6 +737,8 @@ static BOOL EmitExecuteTexture(struct Radeon3DEmitter *emitter,
         textureFormat |= R200_TXFORMAT_DXT1 | R200_TXFORMAT_ALPHA_IN_MAP;
     else if ((textureState & RADEON3D_TEX_SAMPLE_MASK) == RADEON3D_TEX_SAMPLE_DXT5)
         textureFormat |= R200_TXFORMAT_DXT45 | R200_TXFORMAT_ALPHA_IN_MAP;
+    else if ((textureState & RADEON3D_TEX_SAMPLE_MASK) == RADEON3D_TEX_SAMPLE_ARGB1555)
+        textureFormat |= R200_TXFORMAT_ARGB1555 | R200_TXFORMAT_ALPHA_IN_MAP;
     else if (texture->Format == RADEON3D_FORMAT_R5G6B5PC)
         textureFormat |= R200_TXFORMAT_RGB565;
     else

@@ -173,6 +173,21 @@ a later mip level fails with `GL_INVALID_OPERATION`, because the level-0
 rebuild needs the shadow. Without the parameter every direct upload keeps
 its shadow, as before.
 
+`GL_MGL_texture_packed_1555` (2026-12-08):
+`glTexParameteri(GL_TEXTURE_2D, MGL_TEXTURE_PACKED_1555, GL_TRUE)` (0x7022)
+makes a BGRA texture of W x H a container of a 2W x H ARGB1555 image. Each
+32-bit texel holds two 16-bit ones, the left one in its first two bytes,
+each little-endian (bit 15 alpha, then red, green, blue). Uploads stay BGRA
+in container coordinates; every path (pool, direct, shadow) keeps the byte
+order, as for S3TC. The draw state reports twice the width
+(`SampledTextureWidth`) and samples `RADEON3D_TEX_SAMPLE_ARGB1555`
+(`R200_TXFORMAT_ARGB1555`, alpha in map): one level, power-of-two sizes.
+Half the video memory and bus traffic of BGRA for 15-bit texels.
+WiiStation's atlas main/semi planes (2048 x 512, texels with alpha 0 or
+255) use it: in a Tekken 3 fight the upload time of the slow frames fell
+20-50 %. A client must write a pair together, so a rectangle with an odd
+edge rewrites the neighbouring texel from its own copy.
+
 ## 3.1 Framebuffer copies and mipmap generation
 
 - `glCopyTexImage2D`/`glCopyTexSubImage2D` (R200) read the rectangle back

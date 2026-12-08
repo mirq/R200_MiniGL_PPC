@@ -458,6 +458,14 @@ typedef unsigned int    GLenum;
  * replaced whole: no glTexSubImage2D and no level beyond 0. The stack then
  * keeps no CPU copy of an image it uploads straight to video memory. */
 #define MGL_TEXTURE_STATIC                   0x7021
+/* GL_MGL_texture_packed_1555: glTexParameteri(GL_TEXTURE_2D,
+ * MGL_TEXTURE_PACKED_1555, GL_TRUE) makes a BGRA texture of W x H a
+ * container of 2W x H ARGB1555 texels: each 32-bit texel holds two, the
+ * left one in its first two bytes, each little-endian (bit 15 alpha, then
+ * red, green, blue). Uploads stay BGRA in container coordinates; the unit
+ * samples the 2W x H image (one level, power-of-two sizes). Half the video
+ * memory and half the bus traffic of BGRA for 15-bit texels. */
+#define MGL_TEXTURE_PACKED_1555              0x7022
 /* Lighting queries/capabilities the R200 frontend implements (OpenGL values). */
 #define GL_MAX_LIGHTS                        0x0D31
 #define GL_RESCALE_NORMAL                    0x803A

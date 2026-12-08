@@ -16,6 +16,17 @@ static void WriteLightingHeader(struct MiniGLR200Context *context,
                                  struct PendingDrawState *state,
                                  ULONG *options);
 
+/* The width the unit samples: a packed ARGB1555 texture's BGRA texels
+ * hold two each (MGL_TEXTURE_PACKED_1555). */
+static ULONG SampledTextureWidth(const struct TextureObject *texture)
+{
+#if R200_PPC_FRONTEND
+    if (texture->packed1555)
+        return texture->width * 2UL;
+#endif
+    return texture->width;
+}
+
 static void CopyVector4(GLfloat *destination, const GLfloat *source)
 {
     destination[0] = source[0];
@@ -232,7 +243,7 @@ BOOL R68KPatchCaptureTexture(struct MiniGLR200Context *context,
         return FALSE;
     state->textureName[0] = context->boundTexture[0];
     state->header[4] = (ULONG)texture->surface.Handle;
-    state->header[12] = (texture->width - 1UL) |
+    state->header[12] = (SampledTextureWidth(texture) - 1UL) |
                         ((texture->height - 1UL) << 16);
     state->header[13] = TextureState(context, texture, 0);
     return TRUE;
@@ -372,7 +383,7 @@ BOOL CapturePendingDrawState(struct MiniGLR200Context *context,
             if (context->perfEnabled) context->perf.dropTexture0++;
             return FALSE;
         }
-        state->header[12] = (texture->width - 1UL) |
+        state->header[12] = (SampledTextureWidth(texture) - 1UL) |
                             ((texture->height - 1UL) << 16);
         state->header[13] = TextureState(context, texture, 0);
         options |= RADEON3D_DRAW_TEXTURED;
@@ -404,7 +415,7 @@ BOOL CapturePendingDrawState(struct MiniGLR200Context *context,
             if (context->perfEnabled) context->perf.dropTexture1++;
             return FALSE;
         }
-        state->header[17] = (texture1->width - 1UL) |
+        state->header[17] = (SampledTextureWidth(texture1) - 1UL) |
                             ((texture1->height - 1UL) << 16);
         state->header[18] = TextureState(context, texture1, 1);
         if (context->paletteLookup && state->textured[0] && state->hardwareTransform &&

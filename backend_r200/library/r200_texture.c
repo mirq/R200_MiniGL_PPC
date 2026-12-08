@@ -426,7 +426,8 @@ ULONG TextureState(const struct MiniGLR200Context *context,
     state |= (texture->contentSerial & 0xffffUL) <<
              RADEON3D_TEX_CONTENT_SHIFT;
 #if R200_PPC_FRONTEND
-    state |= texture->sampleFormat;
+    state |= texture->packed1555 ? RADEON3D_TEX_SAMPLE_ARGB1555
+                                 : texture->sampleFormat;
 #endif
     return state;
 }
@@ -1089,6 +1090,15 @@ void Lib_glTexParameteri(GLenum target, GLenum pname, GLint value)
         }
         /* Read by the next glTexImage2D only; no drawing state changes. */
         texture->staticHint=value==GL_TRUE;
+    } else if (pname==MGL_TEXTURE_PACKED_1555) {
+        if (value!=GL_TRUE && value!=GL_FALSE) {
+            SetError(context,GL_INVALID_VALUE);
+            return;
+        }
+        if (texture->packed1555 != (value==GL_TRUE)) {
+            texture->packed1555 = value==GL_TRUE;
+            BumpSemanticStateSerial(context);
+        }
 #endif
     } else if (pname==GL_TEXTURE_WRAP_S || pname==GL_TEXTURE_WRAP_T) {
         if (value!=GL_REPEAT && value!=GL_CLAMP &&

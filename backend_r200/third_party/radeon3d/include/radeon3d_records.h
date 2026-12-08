@@ -227,6 +227,10 @@ typedef char Radeon3DStateBatchV1SizeCheck[
 #define RADEON3D_TEX_SAMPLE_SURFACE  (0UL << RADEON3D_TEX_SAMPLE_SHIFT)
 #define RADEON3D_TEX_SAMPLE_DXT1     (1UL << RADEON3D_TEX_SAMPLE_SHIFT)
 #define RADEON3D_TEX_SAMPLE_DXT5     (2UL << RADEON3D_TEX_SAMPLE_SHIFT)
+/* ARGB1555: the container's bytes as little-endian 16-bit texels of a
+ * TextureWidth x TextureHeight image, rows packed (TextureWidth * 2 bytes:
+ * the container's pitch). One level, power-of-two sizes. */
+#define RADEON3D_TEX_SAMPLE_ARGB1555 (3UL << RADEON3D_TEX_SAMPLE_SHIFT)
 #define RADEON3D_TEX_SAMPLE_DXT1_MIN_WIDTH 16UL
 #define RADEON3D_TEX_SAMPLE_DXT5_MIN_WIDTH 16UL
 #define RADEON3D_TEX_STATE_MASK      0x0000ffffUL

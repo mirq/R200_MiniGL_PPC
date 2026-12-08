@@ -459,6 +459,9 @@ struct TextureObject {
     /* MGL_TEXTURE_STATIC (GL_MGL_texture_static): a direct upload keeps no
      * shadow. */
     BOOL staticHint;
+    /* MGL_TEXTURE_PACKED_1555 (GL_MGL_texture_packed_1555): the BGRA
+     * texels are pairs of ARGB1555 ones; the unit samples twice the width. */
+    BOOL packed1555;
 #if R200_CPEMIT_68K
     /* 68k: the surface a level-0 TexSubImage swapped out, kept for the
      * next update. It is one update behind (spareBehind rows), so that

@@ -416,6 +416,7 @@
 #define R200_CLAMP_T_CLAMP_LAST             (2UL << 27)
 #define R200_PP_TXFORMAT_0                  0x2c04UL
 #define R200_PP_TXFORMAT_1                  0x2c24UL
+#define R200_TXFORMAT_ARGB1555              3UL
 #define R200_TXFORMAT_RGB565                4UL
 #define R200_TXFORMAT_ARGB8888              6UL
 /* Mesa 7.11.2 r200_reg.h: R200_TXFORMAT_DXT1, R200_TXFORMAT_DXT45. */
