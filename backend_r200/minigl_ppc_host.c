@@ -4908,11 +4908,75 @@ static BOOL ReadHostPriority(LONG *priority, BOOL *specified)
         return FALSE;
     value[length] = '\0';
     parsed = strtol(value, &end, 10);
-    if (end == value || *end || parsed < -20 || parsed > 2)
+    if (end == value || *end || parsed < -20 || parsed > 20)
         return FALSE;
     *priority = (LONG)parsed;
     *specified = TRUE;
     return TRUE;
+}
+
+/* MGLPPC_HOSTNAP n (microseconds, 0 off): with nothing to do the loop
+ * sleeps up to n us on timer.device's microsecond unit (or until an Exec
+ * message) instead of spinning. A spinning host can only run at a low
+ * priority (at 1 it starved the machine), and then a disk read (the 68k
+ * copies the data: tens of ms) keeps it from feeding the GPU: WiiStation's
+ * Tekken 3 fights had 3 in 4 frames of 25 ms+ during a CD image read. A
+ * napping host can run above the disk (MGLPPC_HOSTPRI up to 20): new ring
+ * work and fence retirement wait at most one nap. */
+static struct MsgPort *HostNapPort;
+static struct timerequest *HostNapReq;
+static ULONG HostNapMicros;
+
+static void HostNapInit(void)
+{
+    char value[16];
+    LONG length = GetVar((CONST_STRPTR)"MGLPPC_HOSTNAP", (UBYTE *)value,
+                         sizeof(value), GVF_GLOBAL_ONLY);
+    long us;
+
+    if (length <= 0 || (ULONG)length >= sizeof(value) - 1UL)
+        return;
+    value[length] = '\0';
+    us = strtol(value, NULL, 10);
+    if (us <= 0 || us > 20000)
+        return;
+    if (!(HostNapPort = CreateMsgPort()))
+        return;
+    HostNapReq = (struct timerequest *)CreateIORequest(HostNapPort, sizeof(*HostNapReq));
+    if (!HostNapReq || OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_MICROHZ,
+                                  (struct IORequest *)HostNapReq, 0)) {
+        if (HostNapReq)
+            DeleteIORequest((struct IORequest *)HostNapReq);
+        DeleteMsgPort(HostNapPort);
+        HostNapReq = NULL;
+        HostNapPort = NULL;
+        return;
+    }
+    HostNapMicros = (ULONG)us;
+    printf("MiniGLPPC host: nap=%lu us\n", (unsigned long)HostNapMicros);
+}
+
+static void HostNap(struct MsgPort *hostPort)
+{
+    HostNapReq->tr_node.io_Command = TR_ADDREQUEST;
+    HostNapReq->tr_time.tv_secs = 0;
+    HostNapReq->tr_time.tv_micro = HostNapMicros;
+    SendIO((struct IORequest *)HostNapReq);
+    Wait((1UL << HostNapPort->mp_SigBit) | (1UL << hostPort->mp_SigBit));
+    if (!CheckIO((struct IORequest *)HostNapReq))
+        AbortIO((struct IORequest *)HostNapReq);
+    WaitIO((struct IORequest *)HostNapReq);
+}
+
+static void HostNapTerm(void)
+{
+    if (!HostNapReq)
+        return;
+    CloseDevice((struct IORequest *)HostNapReq);
+    DeleteIORequest((struct IORequest *)HostNapReq);
+    DeleteMsgPort(HostNapPort);
+    HostNapReq = NULL;
+    HostNapPort = NULL;
 }
 
 int main(int argc, char **argv)
@@ -4944,7 +5008,7 @@ int main(int argc, char **argv)
     }
 
     if (!ReadHostPriority(&hostPriority, &prioritySpecified)) {
-        printf("MiniGLPPC host: MGLPPC_HOSTPRI must be an integer from -20 to 2\n");
+        printf("MiniGLPPC host: MGLPPC_HOSTPRI must be an integer from -20 to 20\n");
         return 20;
     }
     state.fenceGroupSize = ReadFenceGroupSize();
@@ -5031,6 +5095,7 @@ int main(int argc, char **argv)
         printf("MiniGLPPC host: priority=%ld previous=%ld\n",
                (long)hostPriority, (long)previous);
     }
+    HostNapInit();
     printf("MiniGLPPC host: step=service_enter\n");
     fflush(stdout);
     HostTraceOpen();
@@ -5192,6 +5257,12 @@ int main(int argc, char **argv)
         if (sample)
             pollStart = HostClock();
 #endif
+        /* Nothing new this pass (a fence still in flight is polled after
+         * the nap): see HostNapInit. */
+        if (HostNapReq && !workHandled && !ringBusy &&
+            !(state.ringControl && !state.ringControl->error &&
+              state.ringCompleted < state.ringControl->head))
+            HostNap(hostPort);
         /* A fence completed by this poll still counts as work this pass. */
         if (state.semanticFence)
             workHandled = TRUE;
@@ -5270,6 +5341,7 @@ int main(int argc, char **argv)
     HostWallTicks = HostClock() - HostWallStart;
 #endif
 
+    HostNapTerm();
     RemPort(hostPort);
     DeleteMsgPort(hostPort);
 #if MGLPPC_PROFILE
