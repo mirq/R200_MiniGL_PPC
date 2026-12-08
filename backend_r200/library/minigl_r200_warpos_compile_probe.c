@@ -2420,7 +2420,9 @@ static void R200PPCHostEnsure(void)
     tags[0].ti_Tag = NP_Seglist;     tags[0].ti_Data = (ULONG)seg;
     tags[1].ti_Tag = NP_FreeSeglist; tags[1].ti_Data = TRUE;
     tags[2].ti_Tag = NP_Name;        tags[2].ti_Data = (ULONG)"minigl_ppc_host";
-    tags[3].ti_Tag = NP_StackSize;   tags[3].ti_Data = 65536;
+    /* 512 KB: the 68k R200 driver runs on this stack; 64 KB gave random
+     * powerpc.library failures at startup (DOSBox/Burnout, 2026-12-04). */
+    tags[3].ti_Tag = NP_StackSize;   tags[3].ti_Data = 524288;
     tags[4].ti_Tag = NP_Priority;    tags[4].ti_Data = (ULONG)-1;
     tags[5].ti_Tag = NP_Input;       tags[5].ti_Data = (ULONG)in;
     tags[6].ti_Tag = NP_Output;      tags[6].ti_Data = (ULONG)out;

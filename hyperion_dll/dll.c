@@ -161,7 +161,7 @@ void *dllInternalLoadLibrary(char *filename,char *portname,int raiseusecount)
 			SYS_Asynch, TRUE,
 			SYS_Output, output,
 			SYS_Input,  0L, //FIXME: some dll's might need stdin
-			NP_StackSize, 10000, //Messagehandler doesn't need a big stack (FIXME: but DLL_(De)Init might)
+			NP_StackSize, 131072, /* was 10000: the DLL's 68k calls (LoadSeg, CreateNewProc for the host, dos.library) run on this stack */
 			TAG_DONE);
 
 		for (i=0; i<20; i++)
